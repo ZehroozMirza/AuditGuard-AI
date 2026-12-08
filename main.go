@@ -23,8 +23,8 @@ import (
 	"auditguard/integrations"
 	"auditguard/invoices"
 
+	"crypto/sha256"
 	"github.com/joho/godotenv"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.mongodb.org/mongo-driver/mongo/readpref"
@@ -147,9 +147,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.health(w, r)
 		return
 	}
-	// Live data operations intentionally remain disabled until authentication and tenant authorization are configured.
+	// Live routes never fall back to the synthetic workspace.
 	if !s.demo {
-		fail(w, 503, "Live data operations are disabled: authentication and business authorization are not implemented. Demo mode is available.")
+		s.live(w, r)
 		return
 	}
 	if strings.HasPrefix(p, "/api/internal/") {
@@ -254,16 +254,16 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 				result["error"] = e.Error()
 				return
 			}
-			if !strings.EqualFold(os.Getenv("DEMO_N8N_INVOICE_ENABLED"), "true") {
+			if s.demo && !strings.EqualFold(os.Getenv("DEMO_N8N_INVOICE_ENABLED"), "true") {
 				result["status"] = "demo"
 				result["message"] = "File validated only. Set DEMO_N8N_INVOICE_ENABLED=true and configure N8N_INVOICE_ANALYSIS_WEBHOOK in .env, then restart the server to analyse it."
 				return
 			}
-			s.demoInvoiceWebhook(r.Context(), f.Filename, data, result)
+			s.analyseUpload(r.Context(), f.Filename, data, result)
 		}()
 		results = append(results, result)
 	}
-	respond(w, 200, M{"results": results, "demo": true})
+	respond(w, 200, M{"results": results, "demo": s.demo})
 }
 
 func validateDocument(data []byte) (string, error) {
@@ -288,8 +288,7 @@ func validateDocument(data []byte) (string, error) {
 	return typ, nil
 }
 
-// Demo webhook processing is deliberately opt-in and never persists real data.
-func (s *Server) demoInvoiceWebhook(ctx context.Context, filename string, data []byte, result M) {
+func (s *Server) analyseUpload(ctx context.Context, filename string, data []byte, result M) {
 	timeout, err := strconv.Atoi(env("N8N_TIMEOUT_SECONDS", "300"))
 	if err != nil || timeout < 1 || timeout > 900 {
 		timeout = 300
@@ -301,9 +300,26 @@ func (s *Server) demoInvoiceWebhook(ctx context.Context, filename string, data [
 		AllowHTTP: env("APP_ENV", "development") == "development",
 	})
 	requestID := id()
+	business, user := "demo", "demo"
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	if !s.demo {
+		business, user = workspace(), os.Getenv("WORKSPACE_USER")
+		if os.Getenv("N8N_WEBHOOK_SECRET") == "" {
+			result["error"] = "Set N8N_WEBHOOK_SECRET before uploading"
+			return
+		}
+		if saved, err := s.byHash(ctx, digest); err == nil {
+			existing(result, saved)
+			return
+		} else if !errors.Is(err, mongo.ErrNoDocuments) {
+			result["error"] = "Could not check MongoDB for an existing import"
+			return
+		}
+	}
+
 	var response map[string]any
 	err = client.Invoice(ctx, "invoice", filename, data, map[string]string{
-		"request_id": requestID, "user_id": "demo", "business_id": "demo",
+		"request_id": requestID, "user_id": user, "business_id": business,
 		"source": "manual", "ticket_id": requestID,
 		"title": "Invoice Image Analysis", "description": "Extract invoice information for human review.",
 	}, &response)
@@ -321,8 +337,13 @@ func (s *Server) demoInvoiceWebhook(ctx context.Context, filename string, data [
 		result["error"] = "n8n response did not match the invoice analysis contract"
 		return
 	}
-	if _, err = invoices.Parse(raw, requestID); err != nil {
+	analysis, err := invoices.Parse(raw, requestID)
+	if err != nil {
 		result["error"] = "n8n response did not match the invoice analysis contract"
+		return
+	}
+	if !s.demo {
+		s.saveAnalysis(ctx, digest, filename, analysis, result)
 		return
 	}
 	var normalized map[string]any
@@ -345,7 +366,7 @@ func main() {
 	if err := loadEnv(".env"); err != nil {
 		log.Fatal("Cannot read .env: check its permissions and format")
 	}
-	demo := strings.EqualFold(env("DEMO_MODE", "true"), "true")
+	demo := strings.EqualFold(env("DEMO_MODE", "false"), "true")
 	timeout, _ := strconv.Atoi(env("N8N_TIMEOUT_SECONDS", "300"))
 	if timeout < 1 {
 		timeout = 300
@@ -360,7 +381,9 @@ func main() {
 		if e == nil {
 			s.client = client
 			s.db = client.Database(env("MONGODB_DATABASE", "auditguard"))
-			_ = bson.M{}
+			if err := s.ensureIndexes(ctx); err != nil {
+				log.Print("MongoDB indexes unavailable; verify database connection and permissions")
+			}
 		}
 	}
 	mux := http.NewServeMux()
@@ -369,7 +392,7 @@ func main() {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			origin := r.Header.Get("Origin")
 			if origin != "" && origin != "http://"+r.Host && origin != "https://"+r.Host {

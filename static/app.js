@@ -20,4 +20,4 @@ document.addEventListener('submit',async e=>{if(e.target.id!=='chatform')return;
 // Keep the native file input as the single upload source for keyboard and drag-and-drop use.
 document.addEventListener('dragover',e=>{if(e.target.closest('#drop')){e.preventDefault();e.dataTransfer.dropEffect='copy'}});
 document.addEventListener('drop',e=>{if(!e.target.closest('#drop'))return;e.preventDefault();const input=document.querySelector('#files');if(!input||!e.dataTransfer.files.length)return;input.files=e.dataTransfer.files;input.dispatchEvent(new Event('input',{bubbles:true}))});
-refresh().then(()=>{if(location.hash&&location.hash!=='#landing'){page=location.hash.slice(1);shell()}else landing()}).catch(()=>landing());
+refresh().then(()=>{if(health.mode==='live'){liveWorkspace();return}if(location.hash&&location.hash!=='#landing'){page=location.hash.slice(1);shell()}else landing()}).catch(err=>{app.textContent=err.message});

@@ -1,28 +1,27 @@
-# Integration guide and implementation status
+# Invoice integration
 
-**Live operation remains disabled.** The application does not currently provide live authentication, session authorization, MongoDB persistence, or internal agent APIs. Do not send real documents or configure production use. The new `integrations`, `invoices`, and `workflowauth` packages are tested building blocks, not an end-to-end application. Their tests use local mock HTTP servers; no real n8n connection has been tested. Demo upload can optionally call an n8n invoice webhook when explicitly enabled; see README.
+See [README](README.md) for configuration. Existing `.env` settings are never returned to the browser. `DEMO_N8N_INVOICE_ENABLED` applies only to the optional synthetic preview; live mode calls n8n on valid new uploads once MongoDB is ready. Other optional n8n URLs in `.env.example` are reserved, not required for invoice processing.
 
-## Environment
+## Browser → Go (live)
 
-Copy `.env.example` to `.env` only if it does not already exist. `go run .` automatically loads `.env` if present, without overriding exported environment variables; Compose also reads `.env` via `env_file`. Restart after edits. Do not commit secrets. Available names: `PORT`, `APP_ENV`, `DEMO_MODE`, `DEMO_N8N_INVOICE_ENABLED`, `MONGODB_URI`, `MONGODB_DATABASE`, `N8N_BASE_URL`, `N8N_API_KEY`, `N8N_WEBHOOK_SECRET`, `N8N_TIMEOUT_SECONDS`, `N8N_INVOICE_ANALYSIS_WEBHOOK`, `N8N_EMAIL_FETCH_WEBHOOK`, `N8N_BULK_ANALYSIS_WEBHOOK`, `N8N_CHAT_WEBHOOK`, `N8N_REPORT_WEBHOOK`, `N8N_SUPPLIER_ANALYSIS_WEBHOOK`, `N8N_HEALTH_WEBHOOK`, `INTERNAL_API_KEY`, `SESSION_SECRET`, `MAX_UPLOAD_MB`. `N8N_API_KEY` is for n8n management only, not webhook authentication. Workflow inference-provider credentials belong in n8n. Existing `.env` is untouched.
+All data endpoints require the workspace HTTP Basic credentials; use TLS outside localhost. Mutations also require `X-AuditGuard-Request: 1` (sent by the frontend).
 
-The reference project's copied webhook is a ticket router with a different contract; it must not be assumed to be an invoice-analysis workflow. Do not send invoice documents to it without explicitly configuring and authorising an appropriate workflow.
+| Endpoint | Contract |
+|---|---|
+| `GET /api/health` | Public mode and MongoDB reachability; no credentials. |
+| `POST /api/invoices/upload`, `POST /api/invoices/bulk-upload` | Multipart `file` or repeated `files`. Result: `{"demo":false,"results":[{"name":"a.pdf","status":"saved","invoice_id":"…","message":"Invoice and audit report saved"}]}`. `existing` links to an earlier import. `failed` contains a per-file `error`. |
+| `GET /api/invoices?page=1` | 25 newest invoice summaries per page plus `more`. |
+| `GET /api/invoices/{id}` | Saved extracted fields, audit and processing metadata, scoped to the configured business. |
+| `GET /api/dashboard` | MongoDB aggregation: `totals`, `months`, `suppliers`, separated by currency. Decimal128 values are serialized as decimal strings. |
 
-## Intended n8n contracts
+## Go → n8n
 
-The detailed proposed methods, multipart fields, request and response examples are in [workflows/WEBHOOK_CONTRACTS.md](workflows/WEBHOOK_CONTRACTS.md). The proposed internal endpoints, request and response examples are in [workflows/INTERNAL_API.md](workflows/INTERNAL_API.md). **None of these live endpoints are implemented.** The new user-requested schema, invoice detail/aggregate, product comparison/price-history and calculate tools are also not implemented.
+Go posts the validated document as multipart `file` with detected MIME type, along with `request_id`, `ticket_id` (same generated ID), `user_id`, `business_id`, `source`, `title`, and `description`. The webhook credential header is `X-Webhook-Secret`, not the n8n management API key. Use HTTPS; development allows HTTP for compatibility. No original document is stored by Go.
 
-The standalone n8n transport supports POST JSON and multipart upload (`file`, `request_id`, `user_id`, `business_id`, `source`, optional `purchase_order_id`, optional `workflow_token`), a configurable timeout, `X-Webhook-Secret`, bounded response bodies, and redirect rejection. The separate token helper signs purpose- and business-scoped claims, but is not connected to any handler yet. The demo upload handler uses the transport without authentication or tenant isolation and is for local testing only.
+Return JSON with `success: true`, the echoed non-null `request_id` and `invoice`. The vendor-format workflow below needs no schema changes:
 
-An eventual n8n tool should send `X-Internal-API-Key` and a short-lived, server-issued workflow token over TLS. The server must derive business scope from the validated token, validate a strict allowlist of queries, impose timeouts and limits, and never accept arbitrary MongoDB commands. No sample tool configuration is provided as working until those endpoints exist.
-
-## Currently usable demo API
-
-```sh
-curl http://localhost:8080/api/health
-curl http://localhost:8080/api/invoices
-curl -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' -d '{"message":"Show my invoices"}'
-curl -X POST http://localhost:8080/api/reports/generate -H 'Content-Type: application/json' -d '{"type":"Monthly expense report","date_from":"2026-01-01","date_to":"2026-12-31"}'
+```json
+{"success":true,"request_id":"<echo request_id>","invoice":{"invoice_number":"EX-001","vendor_name":"Example Ltd","invoice_date":"08 March 2025","customer_name":"Example Buyer","individual_item_descriptions":["Component"],"quantity_and_unit_prices":[{"quantity":1,"unit_price_excl_vat":"£33.92","unit_price_incl_vat":"£40.70"}],"subtotal":"£33.92","tax_amount":"£6.78","total_payable_amount":"£40.70","currency":"GBP"},"audit_findings":{"incorrect_calculations":false,"notes":"Review against source"},"requires_human_review":true}
 ```
 
-Demo answers are synthetic and no data survives server restart. `DEMO_MODE=false` intentionally returns HTTP 503 for data operations. See [README.md](README.md) for deployment and limitations.
+The canonical alternative uses `supplier.name`, ISO date, `items`, `financials.grand_total` and numeric financial amounts with optional `audit` and `processing`. CGST, SGST and IGST contribute to the identified GST metric only when present; generic tax is never inferred to be GST. Invalid responses do not create invoice records. The server assigns scope and database identifiers. [Future internal AI tools](workflows/INTERNAL_API.md) are specifications only.

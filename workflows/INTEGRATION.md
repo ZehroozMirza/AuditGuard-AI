@@ -1,7 +1,3 @@
-# Integration status and configuration
+# Workflow integration
 
-**Live integration is not wired.** An explicitly enabled local demo upload can call the invoice webhook and show a validated result without persisting it. Live operations fail closed with HTTP 503. Complete authentication, business membership checks, short-lived signed workflow scopes, persistent storage and server-side response validation before connecting real services. Do not expose the prototype to real business data.
-
-Configuration names are listed in `.env.example`: `MONGODB_URI`, `MONGODB_DATABASE`, `N8N_BASE_URL`, `N8N_API_KEY`, `N8N_WEBHOOK_SECRET`, `N8N_TIMEOUT_SECONDS`, `N8N_INVOICE_ANALYSIS_WEBHOOK`, `N8N_EMAIL_FETCH_WEBHOOK`, `N8N_BULK_ANALYSIS_WEBHOOK`, `N8N_CHAT_WEBHOOK`, `N8N_REPORT_WEBHOOK`, `N8N_SUPPLIER_ANALYSIS_WEBHOOK`, `N8N_HEALTH_WEBHOOK`, `INTERNAL_API_KEY`, `SESSION_SECRET`, `MAX_UPLOAD_MB`, `PORT`, `APP_ENV`, and `DEMO_MODE`. The management API key is not webhook authentication. The `integrations` transport sends `X-Webhook-Secret` when configured and rejects redirects; it does not use the n8n management API key. It is connected only to the opt-in demo upload route, not live routes.
-
-All webhook URLs should be configured server-side and protected with TLS and `X-Webhook-Secret`. Restrict workflow access to authorised businesses and authorised email accounts. Treat documents and AI output as untrusted, validate schemas and never let AI choose its own tenant. Neither n8n nor Ollama is installed or modified by this project.
+See the [live invoice integration guide](../INTEGRATION.md) for upload, MongoDB storage, reports, and dashboard endpoints. The [workflow contracts](WEBHOOK_CONTRACTS.md) also describe proposed workflows beyond invoice analysis.
