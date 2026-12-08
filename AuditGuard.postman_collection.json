@@ -1,0 +1,10 @@
+{
+  "info": {"name": "AuditGuard AI — synthetic demo", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json", "description": "Demo-only endpoints. Live integrations and auth are not yet implemented."},
+  "variable": [{"key":"baseUrl","value":"http://localhost:8080"}],
+  "item": [
+    {"name":"Health", "request":{"method":"GET","url":"{{baseUrl}}/api/health"}},
+    {"name":"List demo invoices", "request":{"method":"GET","url":"{{baseUrl}}/api/invoices"}},
+    {"name":"Demo chat", "request":{"method":"POST","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"message\":\"Show my invoices\"}"},"url":"{{baseUrl}}/api/chat"}},
+    {"name":"Demo report", "request":{"method":"POST","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"type\":\"Monthly expense report\",\"date_from\":\"2026-01-01\",\"date_to\":\"2026-12-31\"}"},"url":"{{baseUrl}}/api/reports/generate"}}
+  ]
+}

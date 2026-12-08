@@ -1,0 +1,28 @@
+services:
+  app:
+    build: .
+    env_file: .env
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      PORT: 8080
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks: [private]
+    restart: unless-stopped
+  mongo:
+    image: mongo:7
+    volumes:
+      - mongo_data:/data/db
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  mongo_data:
+networks:
+  private:
